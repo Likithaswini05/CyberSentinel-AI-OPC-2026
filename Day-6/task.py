@@ -112,25 +112,39 @@ class AnomalyDetectionAgent(BaseCyberAgent):
         return reasons
 
     def perceive(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Step 1: Convert incoming session records into a Pandas DataFrame."""
-        sessions = input_data.get("sessions", [])
-        df = pd.DataFrame(sessions)
+        """Step 1: Convert incoming session records safely into a Pandas DataFrame."""
+        safe_data = input_data if isinstance(input_data, dict) else {}
+        raw_sessions = safe_data.get("sessions")
+        if not isinstance(raw_sessions, list):
+            raw_sessions = []
+
+        valid_sessions = [item for item in raw_sessions if isinstance(item, dict)]
+        df = pd.DataFrame(valid_sessions)
+        event_id = str(safe_data.get("event_id") or "ML-BATCH-01").strip() or "ML-BATCH-01"
         return {
-            "event_id": input_data.get("event_id", "ML-BATCH-01"),
+            "event_id": event_id,
             "df": df,
         }
 
     def analyze(self, perceived_data: Dict[str, Any]) -> Dict[str, Any]:
         """Step 2: Predict normal (1) vs anomaly (-1) and compute anomaly scores."""
-        df: pd.DataFrame = perceived_data["df"]
+        df: pd.DataFrame = perceived_data["df"].copy()
         if df.empty:
             return {
                 "event_id": perceived_data["event_id"],
+                "model": "StandardScaler + IsolationForest",
                 "sessions_evaluated": 0,
                 "anomalies_detected": 0,
                 "severity": "LOW",
                 "predictions": [],
             }
+
+        df = df.reset_index(drop=True)
+        # Ensure all required ML feature columns exist and are numeric
+        for col in FEATURE_COLUMNS:
+            if col not in df.columns:
+                df[col] = 0
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
 
         features = df[FEATURE_COLUMNS]
         preds = self.pipeline.predict(features)
@@ -142,10 +156,12 @@ class AnomalyDetectionAgent(BaseCyberAgent):
             is_anomaly = bool(preds[idx] == -1)
             if is_anomaly:
                 anomaly_count += 1
+            session_id = str(row.get("session_id") or f"SES-{idx + 1:03d}")
+            username = str(row.get("username") or "unknown")
             predictions.append(
                 {
-                    "session_id": row["session_id"],
-                    "username": row["username"],
+                    "session_id": session_id,
+                    "username": username,
                     "status": "ANOMALY" if is_anomaly else "NORMAL",
                     "decision_score": round(float(scores[idx]), 4),
                     "deviations": self._explain_deviation(row) if is_anomaly else [],

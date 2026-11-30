@@ -72,19 +72,21 @@ class PhishingDetectionAgent(BaseCyberAgent):
         )
 
     def _score_url(self, url: str) -> Dict[str, Any]:
-        """Inspect URL structure for common phishing signals."""
+        """Inspect URL structure safely for common phishing signals."""
         score = 0
         reasons: List[str] = []
-        parsed = urlparse(url.lower())
-        host = parsed.netloc
+        clean_url = str(url or "").strip()
+        parsed = urlparse(clean_url.lower())
+        # hostname strips userinfo (@) and port (:8080); fallback to netloc if missing
+        host = (parsed.hostname or parsed.netloc or "").strip()
 
         if parsed.scheme == "http":
             score += 20
             reasons.append("Uses unencrypted HTTP instead of HTTPS")
-        if "@" in url:
+        if "@" in clean_url:
             score += 25
             reasons.append("Contains '@' symbol used for URL obfuscation")
-        if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", host.split(":")[0]):
+        if host and re.match(r"^\d{1,3}(\.\d{1,3}){3}$", host):
             score += 30
             reasons.append("Uses raw IP address instead of a domain name")
         if any(host.endswith(tld) for tld in self.SUSPICIOUS_TLDS):
@@ -93,7 +95,7 @@ class PhishingDetectionAgent(BaseCyberAgent):
         if any(pattern in host for pattern in self.TYPOSQUAT_PATTERNS):
             score += 35
             reasons.append("Potential brand typosquatting detected in domain")
-        if len(url) > 75 or host.count(".") >= 3:
+        if len(clean_url) > 75 or host.count(".") >= 3:
             score += 10
             reasons.append("Unusually long URL or excessive subdomains")
 
@@ -101,8 +103,8 @@ class PhishingDetectionAgent(BaseCyberAgent):
 
     def _score_email(self, subject: str, body: str) -> Dict[str, Any]:
         """Inspect email subject and body for social-engineering urgency cues."""
-        text = f"{subject} {body}".lower()
-        matched = [kw for kw in self.URGENT_KEYWORDS if kw in text]
+        text = f"{subject or ''} {body or ''}".lower()
+        matched = sorted(kw for kw in self.URGENT_KEYWORDS if kw in text)
         score = min(len(matched) * 15, 45)
         reasons = [f"Urgency/credential keyword found: '{kw}'" for kw in matched]
         return {"email_score": score, "email_reasons": reasons}
@@ -114,21 +116,31 @@ class PhishingDetectionAgent(BaseCyberAgent):
         return "Heuristic-only mode (set OPENAI_API_KEY or GEMINI_API_KEY for optional LLM review)."
 
     def perceive(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Step 1: Normalize incoming URL and email payload."""
-        items = input_data.get("items", [])
+        """Step 1: Normalize incoming URL and email payload safely."""
+        safe_data = input_data if isinstance(input_data, dict) else {}
+        raw_items = safe_data.get("items")
+        if not isinstance(raw_items, list):
+            raw_items = []
+
+        valid_items = [item for item in raw_items if isinstance(item, dict)]
+        event_id = str(safe_data.get("event_id") or "PHISH-BATCH-01").strip() or "PHISH-BATCH-01"
         return {
-            "event_id": input_data.get("event_id", "PHISH-BATCH-01"),
-            "items": items,
+            "event_id": event_id,
+            "items": valid_items,
         }
 
     def analyze(self, perceived_data: Dict[str, Any]) -> Dict[str, Any]:
         """Step 2: Combine URL and email scores into a phishing verdict."""
         results = []
         phishing_hits = 0
+        suspicious_hits = 0
 
-        for item in perceived_data["items"]:
-            url_res = self._score_url(item.get("url", ""))
-            email_res = self._score_email(item.get("subject", ""), item.get("body", ""))
+        for idx, item in enumerate(perceived_data["items"], start=1):
+            url_res = self._score_url(str(item.get("url") or ""))
+            email_res = self._score_email(
+                str(item.get("subject") or ""),
+                str(item.get("body") or ""),
+            )
             total_score = min(url_res["url_score"] + email_res["email_score"], 100)
             reasons = url_res["url_reasons"] + email_res["email_reasons"]
 
@@ -137,12 +149,13 @@ class PhishingDetectionAgent(BaseCyberAgent):
                 phishing_hits += 1
             elif total_score >= 30:
                 verdict = "SUSPICIOUS"
+                suspicious_hits += 1
             else:
                 verdict = "LEGITIMATE"
 
             results.append(
                 {
-                    "item_id": item.get("item_id"),
+                    "item_id": str(item.get("item_id") or f"MSG-{idx:02d}"),
                     "domain": url_res["domain"],
                     "risk_score": total_score,
                     "verdict": verdict,
@@ -150,7 +163,13 @@ class PhishingDetectionAgent(BaseCyberAgent):
                 }
             )
 
-        severity = "HIGH" if phishing_hits > 0 else "LOW"
+        if phishing_hits > 0:
+            severity = "HIGH"
+        elif suspicious_hits > 0:
+            severity = "MEDIUM"
+        else:
+            severity = "LOW"
+
         return {
             "event_id": perceived_data["event_id"],
             "items_scanned": len(results),

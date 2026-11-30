@@ -30,14 +30,16 @@ class AgentMessage:
     receiver: str
     task_type: str
     payload: Dict[str, Any]
+    # Auto-generate a short unique ID and UTC timestamp for every message
     message_id: str = field(default_factory=lambda: str(uuid.uuid4())[:8])
     timestamp: str = field(
         default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     )
 
     def to_json(self) -> str:
-        """Convert the message into a formatted JSON string."""
-        return json.dumps(asdict(self), indent=2)
+        """Convert the message into a formatted JSON string safely."""
+        # default=str ensures non-standard objects never crash JSON serialization
+        return json.dumps(asdict(self), indent=2, default=str)
 
 
 class BaseCyberAgent(ABC):
@@ -49,6 +51,7 @@ class BaseCyberAgent(ABC):
     def __init__(self, name: str, role: str) -> None:
         self.name = name
         self.role = role
+        # Memory stores a short audit log of every event processed by this agent
         self.memory: List[Dict[str, Any]] = []
 
     @abstractmethod
@@ -65,9 +68,17 @@ class BaseCyberAgent(ABC):
 
     def run(self, input_data: Dict[str, Any]) -> AgentMessage:
         """Execute the full Perceive -> Analyze -> Act agent cycle."""
-        perceived = self.perceive(input_data)
+        # Safely coerce invalid/non-dict input so subclasses never crash on None
+        safe_input = input_data if isinstance(input_data, dict) else {}
+
+        # 1. Perceive: read and clean raw event data
+        perceived = self.perceive(safe_input)
+        # 2. Analyze: evaluate threat level and decide next action
         analysis = self.analyze(perceived)
+        # 3. Act: package the result into a structured AgentMessage
         response = self.act(analysis)
+
+        # Save a concise summary in agent memory for tracking
         self.memory.append(
             {
                 "timestamp": response.timestamp,
@@ -93,6 +104,22 @@ class CyberSentinelSetupAgent(BaseCyberAgent):
             role="Environment Verification & Initial Security Triage",
         )
 
+    @staticmethod
+    def _clean_text(value: Any, default: str) -> str:
+        """Return a trimmed string, falling back to default if missing or empty."""
+        if value is None:
+            return default
+        text = str(value).strip()
+        return text if text else default
+
+    @staticmethod
+    def _clean_attempts(value: Any) -> int:
+        """Safely convert attempts into a non-negative integer."""
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            return 0
+
     def check_environment(self) -> Dict[str, str]:
         """Collect basic system readiness details for CyberSentinel AI."""
         return {
@@ -103,20 +130,22 @@ class CyberSentinelSetupAgent(BaseCyberAgent):
         }
 
     def perceive(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Extract and normalize fields from a raw security event."""
+        """Extract and safely normalize fields from a raw security event."""
+        safe_data = input_data if isinstance(input_data, dict) else {}
         return {
-            "event_id": str(input_data.get("event_id", "EVT-000")),
-            "event_type": str(input_data.get("event_type", "UNKNOWN")).upper(),
-            "source_ip": str(input_data.get("source_ip", "0.0.0.0")),
-            "username": str(input_data.get("username", "unknown")),
-            "attempts": int(input_data.get("attempts", 0)),
+            "event_id": self._clean_text(safe_data.get("event_id"), "EVT-000"),
+            "event_type": self._clean_text(safe_data.get("event_type"), "UNKNOWN").upper(),
+            "source_ip": self._clean_text(safe_data.get("source_ip"), "0.0.0.0"),
+            "username": self._clean_text(safe_data.get("username"), "unknown"),
+            "attempts": self._clean_attempts(safe_data.get("attempts")),
         }
 
     def analyze(self, perceived_data: Dict[str, Any]) -> Dict[str, Any]:
         """Determine threat severity and recommended next agent."""
-        event_type = perceived_data["event_type"]
-        attempts = perceived_data["attempts"]
+        event_type = perceived_data.get("event_type", "UNKNOWN")
+        attempts = self._clean_attempts(perceived_data.get("attempts"))
 
+        # Classify severity using known risky event types and login attempt thresholds
         if event_type in self.HIGH_RISK_EVENTS or attempts >= 5:
             severity = "HIGH"
             recommended_action = "Escalate to Brute-Force / Threat Intel Agent and monitor IP."
@@ -128,10 +157,10 @@ class CyberSentinelSetupAgent(BaseCyberAgent):
             recommended_action = "Record event in audit logs; no immediate action required."
 
         return {
-            "event_id": perceived_data["event_id"],
+            "event_id": perceived_data.get("event_id", "EVT-000"),
             "event_type": event_type,
-            "source_ip": perceived_data["source_ip"],
-            "username": perceived_data["username"],
+            "source_ip": perceived_data.get("source_ip", "0.0.0.0"),
+            "username": perceived_data.get("username", "unknown"),
             "attempts": attempts,
             "severity": severity,
             "recommended_action": recommended_action,

@@ -86,15 +86,21 @@ class ThreatIntelAgent(BaseCyberAgent):
                         "proxy_or_vpn": data.get("proxy", False),
                         "hosting_datacenter": data.get("hosting", False),
                     }
-        except requests.RequestException as exc:
+                return {"source": "api-unavailable", "message": data.get("message", "lookup failed")}
+            return {"source": "api-unavailable", "status_code": resp.status_code}
+        except (requests.RequestException, ValueError) as exc:
             return {"source": "api-fallback", "error": str(exc)}
-        return {"source": "api-unavailable"}
 
     def perceive(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Step 1: Validate IP format and distinguish private vs public addresses."""
+        """Step 1: Validate IPv4/IPv6 format and distinguish private, loopback, public, and invalid IPs."""
+        safe_data = input_data if isinstance(input_data, dict) else {}
+        raw_ips = safe_data.get("ips")
+        if not isinstance(raw_ips, list):
+            raw_ips = []
+
         validated = []
-        for raw_ip in input_data.get("ips", []):
-            ip_str = str(raw_ip).strip()
+        for raw_ip in raw_ips:
+            ip_str = "" if raw_ip is None else str(raw_ip).strip()
             try:
                 ip_obj = ipaddress.ip_address(ip_str)
                 validated.append(
@@ -102,21 +108,32 @@ class ThreatIntelAgent(BaseCyberAgent):
                         "ip": ip_str,
                         "valid": True,
                         "is_private": ip_obj.is_private or ip_obj.is_loopback,
+                        "is_loopback": ip_obj.is_loopback,
                         "version": f"IPv{ip_obj.version}",
                     }
                 )
             except ValueError:
-                validated.append({"ip": ip_str, "valid": False, "is_private": False, "version": "N/A"})
+                validated.append(
+                    {
+                        "ip": ip_str or "<empty>",
+                        "valid": False,
+                        "is_private": False,
+                        "is_loopback": False,
+                        "version": "N/A",
+                    }
+                )
 
+        event_id = str(safe_data.get("event_id") or "INTEL-BATCH-01").strip() or "INTEL-BATCH-01"
         return {
-            "event_id": input_data.get("event_id", "INTEL-BATCH-01"),
+            "event_id": event_id,
             "ip_records": validated,
         }
 
     def analyze(self, perceived_data: Dict[str, Any]) -> Dict[str, Any]:
         """Step 2: Cross-check public IPs with IOC feeds and optional REST enrichment."""
         findings: List[Dict[str, Any]] = []
-        malicious_count = 0
+        flagged_count = 0
+        high_risk_found = False
 
         for rec in perceived_data["ip_records"]:
             ip_str = rec["ip"]
@@ -125,13 +142,15 @@ class ThreatIntelAgent(BaseCyberAgent):
                 continue
 
             if rec["is_private"]:
+                scope = "LOOPBACK" if rec.get("is_loopback") else "INTERNAL_PRIVATE"
                 findings.append(
                     {
                         "ip": ip_str,
-                        "scope": "INTERNAL_PRIVATE",
+                        "version": rec["version"],
+                        "scope": scope,
                         "reputation": "TRUSTED_INTERNAL",
                         "risk_level": "LOW",
-                        "details": "Internal network address; excluded from external IOC lookup.",
+                        "details": "Internal/loopback address; excluded from external IOC lookup.",
                     }
                 )
                 continue
@@ -140,11 +159,14 @@ class ThreatIntelAgent(BaseCyberAgent):
             live_info = self._fetch_live_geo(ip_str)
 
             if ioc:
-                malicious_count += 1
+                flagged_count += 1
                 risk_level = "HIGH" if ioc["reputation"] == "MALICIOUS" else "MEDIUM"
+                if risk_level == "HIGH":
+                    high_risk_found = True
                 findings.append(
                     {
                         "ip": ip_str,
+                        "version": rec["version"],
                         "scope": "PUBLIC",
                         "reputation": ioc["reputation"],
                         "category": ioc["category"],
@@ -158,6 +180,7 @@ class ThreatIntelAgent(BaseCyberAgent):
                 findings.append(
                     {
                         "ip": ip_str,
+                        "version": rec["version"],
                         "scope": "PUBLIC",
                         "reputation": "CLEAN_OR_UNKNOWN",
                         "category": "No known IOC match",
@@ -167,11 +190,17 @@ class ThreatIntelAgent(BaseCyberAgent):
                     }
                 )
 
-        overall_severity = "HIGH" if malicious_count > 0 else "LOW"
+        if high_risk_found:
+            overall_severity = "HIGH"
+        elif flagged_count > 0:
+            overall_severity = "MEDIUM"
+        else:
+            overall_severity = "LOW"
+
         return {
             "event_id": perceived_data["event_id"],
             "total_ips_checked": len(findings),
-            "flagged_ips": malicious_count,
+            "flagged_ips": flagged_count,
             "severity": overall_severity,
             "investigations": findings,
         }

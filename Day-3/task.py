@@ -55,31 +55,51 @@ class BruteForceDetectionAgent(BaseCyberAgent):
         self.window = timedelta(minutes=window_minutes)
 
     def perceive(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Step 1: Filter failed authentication events and parse timestamps."""
+        """Step 1: Filter failed authentication events safely and parse timestamps."""
+        safe_data = input_data if isinstance(input_data, dict) else {}
+        events = safe_data.get("events")
+        if not isinstance(events, list):
+            events = []
+
         failed_by_ip: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
 
-        for event in input_data.get("events", []):
+        for event in events:
+            if not isinstance(event, dict):
+                continue
             if str(event.get("outcome", "")).upper() != "FAILED":
                 continue
-            ts = datetime.strptime(event["timestamp"], "%Y-%m-%d %H:%M:%S")
-            failed_by_ip[event["source_ip"]].append(
+
+            raw_ts = event.get("timestamp")
+            source_ip = str(event.get("source_ip") or "").strip()
+            if not raw_ts or not source_ip:
+                continue
+
+            try:
+                ts = datetime.strptime(str(raw_ts).strip(), "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                # Skip malformed timestamp entries safely without crashing
+                continue
+
+            failed_by_ip[source_ip].append(
                 {
                     "dt": ts,
-                    "timestamp": event["timestamp"],
-                    "username": event.get("username", "unknown"),
+                    "timestamp": str(raw_ts).strip(),
+                    "username": str(event.get("username") or "unknown").strip() or "unknown",
                 }
             )
 
+        # Sort each IP's failures chronologically before applying the sliding window
         for ip in failed_by_ip:
             failed_by_ip[ip].sort(key=lambda item: item["dt"])
 
+        event_id = str(safe_data.get("event_id") or "BF-BATCH-01").strip() or "BF-BATCH-01"
         return {
-            "event_id": input_data.get("event_id", "BF-BATCH-01"),
+            "event_id": event_id,
             "failed_by_ip": dict(failed_by_ip),
         }
 
     def analyze(self, perceived_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Step 2: Apply sliding window per IP to detect rapid failure bursts."""
+        """Step 2: Apply two-pointer sliding window per IP to detect rapid failure bursts."""
         alerts = []
 
         for ip, attempts in perceived_data["failed_by_ip"].items():
@@ -87,7 +107,9 @@ class BruteForceDetectionAgent(BaseCyberAgent):
             max_burst = 0
             burst_start = None
             burst_end = None
+            best_window_attempts: List[Dict[str, Any]] = []
 
+            # Two-pointer sliding window: expand right, shrink left when span exceeds self.window
             for right in range(len(attempts)):
                 while attempts[right]["dt"] - attempts[left]["dt"] > self.window:
                     left += 1
@@ -96,9 +118,10 @@ class BruteForceDetectionAgent(BaseCyberAgent):
                     max_burst = window_count
                     burst_start = attempts[left]["timestamp"]
                     burst_end = attempts[right]["timestamp"]
+                    best_window_attempts = attempts[left : right + 1]
 
             if max_burst >= self.threshold:
-                unique_users = sorted({item["username"] for item in attempts})
+                unique_users = sorted({item["username"] for item in best_window_attempts})
                 attack_type = (
                     "CREDENTIAL_STUFFING / SPRAYING"
                     if len(unique_users) >= 3
@@ -143,8 +166,9 @@ def main() -> None:
     print("=" * 65)
 
     agent = BruteForceDetectionAgent(threshold=5, window_minutes=5)
+    window_mins = int(agent.window.total_seconds() // 60)
     print(f"[INFO] Active Agent : {agent.name}")
-    print(f"[INFO] Rule         : >= {agent.threshold} failed logins within 5 minutes\n")
+    print(f"[INFO] Rule         : >= {agent.threshold} failed logins within {window_mins} minutes\n")
 
     message = agent.run({"event_id": "BF-20261130-01", "events": SAMPLE_EVENTS})
 

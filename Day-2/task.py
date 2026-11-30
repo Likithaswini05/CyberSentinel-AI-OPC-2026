@@ -9,7 +9,6 @@ structured findings as an AgentMessage.
 """
 
 import importlib.util
-import json
 from pathlib import Path
 import re
 from typing import Any, Dict, List
@@ -103,11 +102,21 @@ class LogAnalysisAgent(BaseCyberAgent):
         }
 
     def perceive(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Step 1: Collect log lines and parse them into structured records."""
-        raw_logs: List[str] = input_data.get("logs", [])
-        parsed_records = [self._parse_line(line.strip()) for line in raw_logs if line.strip()]
+        """Step 1: Collect log lines safely and parse them into structured records."""
+        safe_data = input_data if isinstance(input_data, dict) else {}
+        raw_logs = safe_data.get("logs")
+        if not isinstance(raw_logs, list):
+            raw_logs = []
+
+        # Only process non-empty string lines; unmatched lines are marked UNPARSED safely
+        parsed_records = [
+            self._parse_line(line.strip())
+            for line in raw_logs
+            if isinstance(line, str) and line.strip()
+        ]
+        event_id = str(safe_data.get("event_id") or "LOG-BATCH-01").strip() or "LOG-BATCH-01"
         return {
-            "event_id": input_data.get("event_id", "LOG-BATCH-01"),
+            "event_id": event_id,
             "records": parsed_records,
         }
 
@@ -131,8 +140,12 @@ class LogAnalysisAgent(BaseCyberAgent):
         failed_df = df[df["outcome"] == "FAILED"]
         success_df = df[df["outcome"] == "SUCCESS"]
 
-        top_failed_ips = failed_df["source_ip"].value_counts().to_dict()
-        targeted_users = sorted(failed_df["username"].unique().tolist())
+        # Convert numpy integer counts to standard Python ints for clean JSON output
+        top_failed_ips = {
+            str(ip): int(count)
+            for ip, count in failed_df["source_ip"].value_counts().items()
+        }
+        targeted_users = sorted(str(user) for user in failed_df["username"].unique().tolist())
 
         failed_count = int(len(failed_df))
         severity = "HIGH" if failed_count >= 5 else ("MEDIUM" if failed_count >= 2 else "LOW")
