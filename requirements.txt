@@ -1,0 +1,7 @@
+# CyberSentinel AI - OPC 2026 Dependencies
+# Installed progressively across Days 1-10
+
+pandas>=2.0.0
+scikit-learn>=1.3.0
+requests>=2.31.0
+python-dotenv>=1.0.0
