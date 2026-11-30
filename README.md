@@ -25,11 +25,11 @@
 | Day | Task | Status |
 | :--- | :--- | :--- |
 | [Day-1](./Day-1/README.md) | Introduction to AI Agents & Cybersecurity Agent Setup | Completed |
-| Day-2 | Security Log Analysis Agent | Pending |
-| Day-3 | Brute-Force Detection Agent | Pending |
-| Day-4 | Suspicious IP Investigation Agent (Threat Intelligence) | Pending |
-| Day-5 | Phishing Detection Agent | Pending |
-| Day-6 | ML Anomaly Detection Agent (`scikit-learn`) | Pending |
+| [Day-2](./Day-2/README.md) | Security Log Analysis Agent | Completed |
+| [Day-3](./Day-3/README.md) | Brute-Force Detection Agent | Completed |
+| [Day-4](./Day-4/README.md) | Suspicious IP Investigation Agent (Threat Intelligence) | Completed |
+| [Day-5](./Day-5/README.md) | Phishing Detection Agent | Completed |
+| [Day-6](./Day-6/README.md) | ML Anomaly Detection Agent (`scikit-learn`) | Completed |
 | Day-7 | Risk Assessment Agent | Pending |
 | Day-8 | Incident Response Agent | Pending |
 | Day-9 | Multi-Agent Orchestrator | Pending |
@@ -40,6 +40,21 @@
 ```text
 24P31A12E3_DriveReady_OPC_2026/
 ├── Day-1/
+│   ├── task.py
+│   └── README.md
+├── Day-2/
+│   ├── task.py
+│   └── README.md
+├── Day-3/
+│   ├── task.py
+│   └── README.md
+├── Day-4/
+│   ├── task.py
+│   └── README.md
+├── Day-5/
+│   ├── task.py
+│   └── README.md
+├── Day-6/
 │   ├── task.py
 │   └── README.md
 ├── requirements.txt
