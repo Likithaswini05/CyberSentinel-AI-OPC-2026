@@ -1,7 +1,17 @@
-# CyberSentinel AI - OPC 2026 Dependencies
-# Installed progressively across Days 1-10
-
+# Project Dependencies (Days 1-9)
+# Days 1-7: CyberSentinel AI
 pandas>=2.0.0
 scikit-learn>=1.3.0
 requests>=2.31.0
 python-dotenv>=1.0.0
+
+# Days 8-9: Sweet Crumbs Multi-Agent Workforce & Real-World Capstone
+openai>=1.50.0
+pydantic>=2.7.0
+langgraph>=0.2.50
+langgraph-checkpoint-sqlite>=2.0.0
+langchain-core>=0.3.0
+python-telegram-bot>=21.0
+gspread>=6.1.0
+google-auth>=2.30.0
+pytest>=8.0.0

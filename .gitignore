@@ -1,5 +1,29 @@
-__pycache__/
-*.py[cod]
+# Secrets & credentials
+.env
+.env.*
+!.env.example
+credentials.json
+*service-account*.json
+
+# Logs & temporary files
+team.log
+*.log
+*.tmp
+*.bak
+
+# Python environments & caches
 .venv/
 venv/
-.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Vector stores, databases & private customer data
+data/
+data/chroma/
+Day-8/data/
+Day-9/data/
+*.sqlite
+*.sqlite-*
+*.db
+*.csv
