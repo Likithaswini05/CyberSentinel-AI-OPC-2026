@@ -30,7 +30,7 @@
 | [Day-4](./Day-4/README.md) | Suspicious IP Investigation Agent (Threat Intelligence) | Completed |
 | [Day-5](./Day-5/README.md) | Phishing Detection Agent | Completed |
 | [Day-6](./Day-6/README.md) | ML Anomaly Detection Agent (`scikit-learn`) | Completed |
-| Day-7 | Risk Assessment Agent | Pending |
+| [Day-7](./Day-7/README.md) | Risk Assessment Agent | Completed |
 | Day-8 | Incident Response Agent | Pending |
 | Day-9 | Multi-Agent Orchestrator | Pending |
 | Day-10 | Final CyberSentinel AI Integration & End-to-End Testing | Pending |
@@ -55,6 +55,9 @@
 │   ├── task.py
 │   └── README.md
 ├── Day-6/
+│   ├── task.py
+│   └── README.md
+├── Day-7/
 │   ├── task.py
 │   └── README.md
 ├── requirements.txt
